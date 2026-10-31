@@ -123,14 +123,20 @@ def _moss_dc_hook(atten: float, n_img: int, keep: torch.Tensor | None):
     """MOSS post-``forward`` hook. A block outputs ``(1, H·W + text, D)`` (the node
     runs each sample alone); μ is the mean over the ``n_img`` image tokens with the
     massive-activation channels zeroed (``keep``), and only the image tokens are
-    edited."""
+    edited.
+
+    In place: ComfyUI's ``MOSSImage`` runs its blocks in a per-block memory compiler
+    scope around a stream allocated outside it. A stream reallocated here would outlive
+    this block's scope and be freed in the next pooled block's, which aborts the
+    sample with ``aimdo memory compile error``."""
 
     def hook(_module, _inputs, output: torch.Tensor) -> torch.Tensor:
-        img = output[:, :n_img].float()
-        mu = img.mean(dim=1, keepdim=True)
+        img = output[:, :n_img]
+        mu = img.float().mean(dim=1, keepdim=True)
         if keep is not None:
             mu = mu * keep
-        return torch.cat(((img - atten * mu).to(output.dtype), output[:, n_img:]), 1)
+        img.copy_(img.float() - atten * mu)
+        return output
 
     return hook
 
